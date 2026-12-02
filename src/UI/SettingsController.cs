@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,7 +16,7 @@ namespace FanPilot
         readonly Window owner;
         readonly Preferences preferences;
         readonly Action<string> reportError;
-        readonly bool testInput;
+        readonly bool testInput, demo;
         Button shortcut;
         KeyboardShortcut keyboard;
         string shortcutError;
@@ -32,11 +34,15 @@ namespace FanPilot
 
         public event Action ToggleRequested;
         public event Action Changed;
-        public SettingsController(Window owner, Preferences preferences, bool testInput, Action<string> reportError)
+        public event Action HardwareRetry;
+        Snapshot hardwareSnapshot;
+        bool hardwareStale, hardwareStarting;
+        public SettingsController(Window owner, Preferences preferences, bool testInput, bool demo, Action<string> reportError)
         {
             this.owner = owner;
             this.preferences = preferences;
             this.testInput = testInput;
+            this.demo = demo;
             this.reportError = reportError;
             owner.PreviewKeyDown += HandleKey;
         }
@@ -60,8 +66,32 @@ namespace FanPilot
                 DesktopTheme.Apply(preferences.ThemeIndex);
                 Save();
             };
+            var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                typeof(SettingsController).Assembly, typeof(AssemblyInformationalVersionAttribute));
+            Find<TextBlock>("InstalledVersion").Text = "Version " + version.InformationalVersion;
+            Find<System.Windows.Documents.Hyperlink>("UpdateLink").RequestNavigate += delegate (object sender, System.Windows.Navigation.RequestNavigateEventArgs args)
+            {
+                args.Handled = true;
+                try
+                {
+                    using (Process.Start(new ProcessStartInfo(args.Uri.AbsoluteUri) { UseShellExecute = true }))
+                    {
+                    }
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    reportError("Couldn't open the latest release in your browser.");
+                }
+            };
             shortcut = Find<Button>("Shortcut");
-            Find<CheckBox>("Startup").IsChecked = StartupTask.StartupEnabled;
+            var startup = Find<CheckBox>("Startup");
+            startup.IsEnabled = !demo && !AppPaths.IsHardwareCandidate;
+            startup.IsChecked = startup.IsEnabled && StartupTask.StartupEnabled;
+            if (!startup.IsEnabled)
+            {
+                startup.ToolTip = demo ? "Windows startup settings are disabled in the demo." : "Manage Windows startup from your daily build.";
+                ToolTipService.SetShowOnDisabled(startup, true);
+            }
             Find<CheckBox>("CloseToTray").IsChecked = preferences.CloseToTray;
             Find<CheckBox>("Animations").IsChecked = preferences.AnimateFans ?? true;
             Find<CheckBox>("ShortcutEnabled").IsChecked = preferences.HotkeyEnabled;
@@ -90,9 +120,11 @@ namespace FanPilot
             {
                 RecordShortcut();
             };
-            Find<Button>("SettingsDone").Click += delegate
+            Find<TabControl>("SettingsTabs").SelectionChanged += delegate { RenderHardwareStatus(); };
+            Find<Button>("HardwareRetry").Click += delegate
             {
-                Hide();
+                if (HardwareRetry != null)
+                    HardwareRetry();
             };
             Find<Button>("SettingsClose").Click += delegate
             {
@@ -201,6 +233,8 @@ namespace FanPilot
 
         async Task ChangeStartupAsync()
         {
+            if (demo || AppPaths.IsHardwareCandidate)
+                return;
             CheckBox control = Find<CheckBox>("Startup");
             bool enabled = control.IsChecked == true;
             control.IsEnabled = false;
@@ -301,6 +335,37 @@ namespace FanPilot
             NotifyChanged();
         }
 
+        internal void UpdateHardwareStatus(Snapshot snapshot, bool stale, bool starting)
+        {
+            hardwareSnapshot = snapshot;
+            hardwareStale = stale;
+            hardwareStarting = starting;
+            RenderHardwareStatus();
+        }
+
+        void RenderHardwareStatus()
+        {
+            if (hardwareSnapshot == null || Window == null || !Window.IsVisible ||
+                Window.WindowState == WindowState.Minimized || !Find<TabItem>("HardwareTab").IsSelected)
+                return;
+            Snapshot state = hardwareSnapshot;
+            bool live = state.Connected && state.Valid && !hardwareStale;
+            bool fans = live && state.Rpms.Length >= 2;
+            bool gpu = live && state.GpuTemperature.HasValue;
+            string unavailable = hardwareStale ? "Stale" : "Unavailable";
+            Find<TextBlock>("HelperStatus").Text = hardwareStarting ? "Connecting…" : state.Connected ? "Connected" : "Unavailable";
+            Find<TextBlock>("FanReadStatus").Text = fans ? state.Rpms.Length + " fans readable" : unavailable;
+            Find<TextBlock>("CpuReadStatus").Text = live ? state.Temperature + " °C" : unavailable;
+            var gpuStatus = Find<TextBlock>("GpuReadStatus");
+            gpuStatus.Text = gpu ? state.GpuTemperature.Value + " °C" : unavailable;
+            gpuStatus.Foreground = DesktopTheme.Brush(gpu ? "Text" : "WarningText");
+            bool retry = !hardwareStarting && state.Connected && (!fans || !gpu);
+            Find<Button>("HardwareRetry").Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+            Find<Border>("HardwareHelpPanel").Visibility = !hardwareStarting && (!fans || !gpu) ? Visibility.Visible : Visibility.Collapsed;
+            Find<TextBlock>("HardwareHelp").Text = !state.Connected ? "See the dashboard for connection details." :
+                !fans ? "Waiting for readable fan and CPU data." : "Check the NVIDIA driver and wake the GPU, then retry.";
+        }
+
         public void Show()
         {
             if (Window == null)
@@ -308,6 +373,7 @@ namespace FanPilot
             Window.Show();
             Window.WindowState = WindowState.Normal;
             Window.Activate();
+            RenderHardwareStatus();
             NotifyChanged();
         }
 

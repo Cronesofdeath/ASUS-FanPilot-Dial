@@ -15,11 +15,15 @@ namespace FanPilot
     internal sealed class CurveEditorController : IDisposable
     {
         readonly Preferences preferences;
-        readonly Func<PerformanceMode, CurveSettings, bool, Task> apply;
+        readonly Action profileSaved;
         readonly Func<string, Task> command;
         readonly CurveChart cpu = new CurveChart(), gpu = new CurveChart();
         readonly Dictionary<PerformanceMode, CurveSettings> drafts = new Dictionary<PerformanceMode, CurveSettings>();
         readonly CurvePreset[] personalPresets;
+        readonly Dictionary<PerformanceMode, string> draftPresets = new Dictionary<PerformanceMode, string>();
+        bool initialProfileSelected;
+        CurveSettings savedCurve;
+        PerformanceMode? runningProfile;
         bool refreshingPresets;
         PresetAction presetAction;
         CurvePreset editingPreset;
@@ -50,7 +54,12 @@ namespace FanPilot
         internal void SaveDraft()
         {
             CurveSettings previous = preferences.Profiles.Get(EditingMode);
+            string previousPreset = preferences.Profiles.PresetName(EditingMode);
+            var preset = Find<ComboBox>("PresetList").SelectedItem as CurvePreset;
+            string name = preset != null && SameCurve(preset.Curve, Draft) ? preset.Name :
+                SameCurve(previous, Draft) ? previousPreset : null;
             preferences.Profiles.Set(EditingMode, Draft);
+            preferences.Profiles.SetPresetName(EditingMode, name);
             try
             {
                 preferences.Save();
@@ -58,8 +67,33 @@ namespace FanPilot
             catch
             {
                 preferences.Profiles.Set(EditingMode, previous);
+                preferences.Profiles.SetPresetName(EditingMode, previousPreset);
                 throw;
             }
+
+            savedCurve = preferences.Profiles.Get(EditingMode);
+            RefreshPresets(name);
+            profileSaved();
+        }
+
+        static bool SameCurve(CurveSettings left, CurveSettings right)
+        {
+            return left.Shared == right.Shared &&
+                (left.Fan1Source ?? FanTemperatureSource.Hotter) == (right.Fan1Source ?? FanTemperatureSource.Hotter) &&
+                (left.Fan2Source ?? FanTemperatureSource.Hotter) == (right.Fan2Source ?? FanTemperatureSource.Hotter) &&
+                left.FanShift == right.FanShift && left.HysteresisUp == right.HysteresisUp &&
+                left.HysteresisDown == right.HysteresisDown && left.CpuFallback == right.CpuFallback &&
+                SamePoints(left.Cpu, right.Cpu) && SamePoints(left.Gpu, right.Gpu);
+        }
+
+        static bool SamePoints(CurvePoint[] left, CurvePoint[] right)
+        {
+            if (left.Length != right.Length)
+                return false;
+            for (int i = 0; i < left.Length; i++)
+                if (left[i].Temperature != right[i].Temperature || left[i].Duty != right[i].Duty)
+                    return false;
+            return true;
         }
 
         internal void SelectProfile(PerformanceMode mode)
@@ -67,32 +101,39 @@ namespace FanPilot
             if (EditingMode == mode)
                 return;
             drafts[EditingMode] = Draft;
+            var preset = Find<ComboBox>("PresetList").SelectedItem as CurvePreset;
+            draftPresets[EditingMode] = preset == null ? null : preset.Name;
             EditingMode = mode;
             CurveSettings draft;
-            Draft = drafts.TryGetValue(mode, out draft) ? draft : preferences.Profiles.Get(mode);
+            savedCurve = preferences.Profiles.Get(mode);
+            Draft = drafts.TryGetValue(mode, out draft) ? draft : savedCurve.Clone();
             syncing = true;
             Find<TabControl>("ProfileTabs").SelectedIndex = mode == PerformanceMode.Silent ? 0 : mode == PerformanceMode.Turbo ? 2 : 1;
             syncing = false;
-            Find<ComboBox>("PresetList").SelectedIndex = 0;
+            string name;
+            RefreshPresets(draftPresets.TryGetValue(mode, out name) ? name : preferences.Profiles.PresetName(mode));
             Bind();
             Update(state);
         }
 
-        public void SetTargetMode(PerformanceMode mode, bool available, bool linked, PerformanceMode? detected)
+        public void SetTargetMode(PerformanceMode mode, bool available, bool linked, PerformanceMode? detected, PerformanceMode? running)
         {
-            bool switchTab = available && linked && (mode != TargetMode || !linkedToGHelper || !TargetAvailable);
+            runningProfile = running;
             detectedMode = detected;
             TargetMode = mode;
             TargetAvailable = available;
             linkedToGHelper = linked;
-            if ((switchTab || !Window.IsVisible) && !busy)
+            if (!initialProfileSelected)
+            {
+                initialProfileSelected = true;
                 SelectProfile(mode);
+            }
         }
 
-        public CurveEditorController(Window owner, Preferences preferences, Func<PerformanceMode, CurveSettings, bool, Task> apply, Func<string, Task> command)
+        public CurveEditorController(Window owner, Preferences preferences, Action profileSaved, Func<string, Task> command)
         {
             this.preferences = preferences;
-            this.apply = apply;
+            this.profileSaved = profileSaved;
             this.command = command;
             personalPresets = CurvePreset.ReadPersonalPresets();
             Window = DesktopTheme.LoadWindow("Curves.xaml");
@@ -115,6 +156,7 @@ namespace FanPilot
                 Draft = new CurveSettings();
             }
 
+            savedCurve = Draft.Clone();
             calibration = preferences.Calibration;
             if (calibration != null)
             {
@@ -151,7 +193,7 @@ namespace FanPilot
                 Bind();
                 Status("Loaded preset · " + preset.Name);
             };
-            RefreshPresets();
+            RefreshPresets(preferences.Profiles.PresetName(EditingMode));
             Find<Button>("NewPreset").Click += delegate
             {
                 BeginPreset(PresetAction.Create);
@@ -189,6 +231,14 @@ namespace FanPilot
             advanced.Unchecked += delegate
             {
                 SetAdvancedOpen(false);
+            };
+            Find<System.Windows.Documents.Hyperlink>("CalibrationLink").Click += delegate
+            {
+                advanced.IsChecked = true;
+                Window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(delegate
+                {
+                    Find<StackPanel>("CalibrationSection").BringIntoView();
+                }));
             };
             Find<Button>("SavePreset").Click += delegate
             {
@@ -261,14 +311,6 @@ namespace FanPilot
             Find<Button>("SaveCurve").Click += async delegate
             {
                 await SaveProfile();
-            };
-            Find<Button>("StopCurve").Click += async delegate
-            {
-                if (state.Manual && state.Mode == "Curve")
-                    await Run(delegate
-                    {
-                        return command("DISABLE");
-                    });
             };
             Find<Button>("Calibrate").Click += async delegate
             {
@@ -429,6 +471,7 @@ namespace FanPilot
             Draft.CpuFallback = Find<CheckBox>("CpuFallback").IsChecked == true;
             Labels();
             RefreshPreview();
+            UpdatePresetStatus();
         }
 
         void Labels()
@@ -463,6 +506,7 @@ namespace FanPilot
 
         void Select(CurveChart chart)
         {
+            UpdatePresetStatus();
             RefreshPreview();
             cpu.SelectionActive = chart == cpu;
             gpu.SelectionActive = chart == gpu;
@@ -487,7 +531,7 @@ namespace FanPilot
         {
             if (calibration == null)
             {
-                Status("Measure maximum RPM before editing the curve.", true);
+                Status("RPM calibration is required to edit the curve.", true);
                 return;
             }
 
@@ -520,30 +564,18 @@ namespace FanPilot
             }
         }
 
-        async Task SaveProfile()
+        Task SaveProfile()
         {
-            await Run(async delegate
+            return Run(delegate
             {
-                if (IsTargetProfile && calibration == null)
-                    throw new InvalidOperationException("Measure maximum RPM before starting an RPM curve.");
                 ReadOptions();
-                Draft.Validate(IsTargetProfile ? fanCount : 5, IsTargetProfile);
-                if (!IsTargetProfile)
-                {
-                    SaveDraft();
-                    Status(EditingMode + " profile saved · laptop mode unchanged");
-                    return;
-                }
-
-                await apply(EditingMode, Draft.Clone(), true);
-                if (!state.Connected || !state.Manual || state.Mode != "Curve")
-                    throw new IOException(String.IsNullOrEmpty(state.Error) ? "Curve did not start. Check the hardware connection." : state.Error);
-                if (String.IsNullOrEmpty(state.Error))
-                    Status("Curve applied");
+                SaveDraft();
+                Status(EditingMode + " curve saved");
+                return Task.FromResult(true);
             });
         }
 
-        void RefreshPresets(CurvePreset selectedPreset = null)
+        void RefreshPresets(string name)
         {
             var list = Find<ComboBox>("PresetList");
             var presets = PresetLibrary.List(preferences, personalPresets).ToArray();
@@ -551,17 +583,27 @@ namespace FanPilot
             try
             {
                 string prompt = presets.Length == 0 ? "No saved presets" : "Choose a preset";
-                list.ItemsSource = new object[]
-                {
-                    prompt
-                }.Concat(presets).ToArray();
+                list.ItemsSource = new object[] { prompt }.Concat(presets).ToArray();
                 list.IsEnabled = presets.Length > 0;
-                list.SelectedItem = selectedPreset ?? (object)prompt;
+                var selected = presets.FirstOrDefault(preset => String.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase));
+                list.SelectedItem = selected ?? (object)prompt;
             }
             finally
             {
                 refreshingPresets = false;
             }
+
+            UpdatePresetStatus();
+        }
+
+        void UpdatePresetStatus()
+        {
+            string name = preferences.Profiles.PresetName(EditingMode);
+            Find<TextBlock>("SavedCurve").Text = "Saved for " + EditingMode + " · " + (name ?? "Custom");
+            Find<TextBlock>("SavedCurve").ToolTip = name;
+            var selected = Find<ComboBox>("PresetList").SelectedItem as CurvePreset;
+            bool dirty = !SameCurve(savedCurve, Draft);
+            Find<TextBlock>("PresetStatus").Text = dirty && selected != null ? "Unsaved preview" : dirty ? "Unsaved changes" : "";
         }
 
         void ShowPresetForm(bool show)
@@ -596,7 +638,11 @@ namespace FanPilot
                 if (name.Length == 0)
                     throw new ArgumentException("Enter a preset name.");
                 CurvePreset preset = PresetLibrary.Edit(preferences, personalPresets, presetAction, editingPreset, name, Draft);
-                RefreshPresets(presetAction == PresetAction.Delete ? null : preset);
+                if (presetAction == PresetAction.Rename || presetAction == PresetAction.Delete)
+                    foreach (PerformanceMode mode in draftPresets.Keys.ToArray())
+                        if (String.Equals(draftPresets[mode], editingPreset.Name, StringComparison.OrdinalIgnoreCase))
+                            draftPresets[mode] = presetAction == PresetAction.Delete ? null : preset.Name;
+                RefreshPresets(presetAction == PresetAction.Delete ? null : preset.Name);
                 ShowPresetForm(false);
                 if (!Find<ComboBox>("PresetList").Focus())
                     Find<Button>("NewPreset").Focus();
@@ -695,14 +741,14 @@ namespace FanPilot
             }
 
             Find<ComboBoxItem>("RpmAxis").IsEnabled = calibration != null;
+            Find<TextBlock>("CalibrationGuide").Visibility = calibration == null ? Visibility.Visible : Visibility.Collapsed;
             bool runningCurve = state.Manual && state.Mode == "Curve";
-            Find<Button>("StopCurve").IsEnabled = state.Connected && runningCurve && !Transitioning && !busy;
             Find<Button>("Calibrate").IsEnabled = state.Connected && state.Valid && !state.Calibrating && !busy;
-            Find<Button>("SaveCurve").IsEnabled = !state.Calibrating && !Transitioning && !busy && (!IsTargetProfile || (state.Connected && state.Valid && !stale && calibration != null && (state.Manual || state.ReleaseConfirmed)));
-            Find<Button>("SaveCurve").Content = !IsTargetProfile ? "Save for " + EditingMode : state.Mode == "Curve" ? "Apply changes" : "Start curve";
+            Find<Button>("SaveCurve").IsEnabled = !state.Calibrating && !busy;
+            Find<Button>("SaveCurve").Content = "Save for " + EditingMode;
             Find<TextBlock>("ModeSource").Text = "G-Helper · " + (detectedMode.HasValue ? detectedMode.ToString() : "Unavailable") + (linkedToGHelper ? "  /  Following" : "  /  Cooling · " + TargetMode);
-            Find<TextBlock>("RunningStatus").Text = !state.Manual && !state.ReleaseConfirmed ? "Firmware reset unconfirmed" : !state.Connected ? "Hardware unavailable" : state.Calibrating ? "Measuring maximum RPM" : runningCurve ? TargetMode + (state.CoolingPriority ? " · full cooling" : " curve running") : state.Manual ? "Fixed PWM running" : "Firmware control";
-            string context = !TargetAvailable ? "G-Helper mode unavailable. Select a manual profile or restart G-Helper." : calibration == null ? "Measure max RPM in Advanced to edit the curve." : !IsTargetProfile ? "Previewing " + EditingMode + " while " + TargetMode + " is active." : "";
+            Find<TextBlock>("RunningStatus").Text = !state.Manual && !state.ReleaseConfirmed ? "Firmware reset unconfirmed" : !state.Connected ? "Hardware unavailable" : state.Calibrating ? "Measuring maximum RPM" : runningCurve ? (runningProfile.HasValue ? runningProfile + (state.CoolingPriority ? " · full cooling" : " curve running") : "Curve running") : state.Manual ? "Fixed PWM running" : "Firmware control";
+            string context = !TargetAvailable ? "G-Helper mode unavailable. Select a manual profile or restart G-Helper." : calibration == null ? "Calibrate the RPM scale to edit or start a curve." : !IsTargetProfile ? "Previewing " + EditingMode + " while " + TargetMode + " is active." : "";
             if (!busy && !Transitioning && context != previousContext)
             {
                 previousContext = context;

@@ -175,9 +175,11 @@
                   <Slider ToolTip="How long rising demand must persist before speeding up." x:Name="HysteresisUp" Minimum="0" Maximum="15" Value="2" TickFrequency="1" IsSnapToTickEnabled="True"/>
                   <DockPanel Margin="0,4,0,0"><TextBlock x:Name="DownValue" DockPanel.Dock="Right" Foreground="{DynamicResource StudioAccent}"/><TextBlock Text="Slow-down delay"/></DockPanel>
                   <Slider ToolTip="How long falling demand must persist before slowing down." x:Name="HysteresisDown" Minimum="0" Maximum="60" Value="8" TickFrequency="1" IsSnapToTickEnabled="True"/>
-                  <TextBlock Text="RPM calibration" FontWeight="SemiBold" Margin="0,18,0,0"/>
-                  <TextBlock Text="Requires NVIDIA GPU temperature" Style="{StaticResource Detail}" Margin="0,4,0,9"/>
-                  <Button x:Name="Calibrate" Content="Measure max RPM" ToolTip="Start only when idle and cool. Runs the fans at full duty."/>
+                  <StackPanel x:Name="CalibrationSection" Margin="0,18,0,0">
+                    <TextBlock Text="RPM calibration" FontWeight="SemiBold"/>
+                    <TextBlock Text="Requires NVIDIA GPU temperature" Style="{StaticResource Detail}" Margin="0,4,0,9"/>
+                    <Button x:Name="Calibrate" Content="Measure max RPM" ToolTip="Start only when idle and cool. Runs the fans at full duty."/>
+                  </StackPanel>
                 </StackPanel>
               </ScrollViewer>
             </DockPanel>
@@ -189,23 +191,26 @@
         <Grid x:Name="PresetPanel" Height="34">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="208"/>
+            <ColumnDefinition Width="178"/>
+            <ColumnDefinition MinWidth="112"/>
             <ColumnDefinition Width="76"/>
             <ColumnDefinition Width="76"/>
             <ColumnDefinition Width="76"/>
-            <ColumnDefinition/>
+            <ColumnDefinition Width="8"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <TextBlock Text="Presets" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
           <ComboBox x:Name="PresetList" Grid.Column="1" AutomationProperties.Name="Saved curve presets"
                     ToolTip="Select a preset to load it into the draft"/>
-          <Button x:Name="UpdatePreset" Grid.Column="2" Content="Update" Margin="5,0,0,0" Padding="4,4"
+          <TextBlock x:Name="PresetStatus" Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center"
+                     Foreground="{DynamicResource StudioAccent}" FontSize="12"/>
+          <Button x:Name="UpdatePreset" Grid.Column="3" Content="Update" Margin="5,0,0,0" Padding="4,4"
                   ToolTip="Replace the saved preset with this draft" ToolTipService.ShowOnDisabled="True"/>
-          <Button x:Name="RenamePreset" Grid.Column="3" Content="Rename" Margin="5,0,0,0" Padding="4,4"
+          <Button x:Name="RenamePreset" Grid.Column="4" Content="Rename" Margin="5,0,0,0" Padding="4,4"
                   ToolTip="Rename the selected preset" ToolTipService.ShowOnDisabled="True"/>
-          <Button x:Name="DeletePreset" Grid.Column="4" Content="Delete" Margin="5,0,0,0" Padding="4,4"
+          <Button x:Name="DeletePreset" Grid.Column="5" Content="Delete" Margin="5,0,0,0" Padding="4,4"
                   ToolTip="Review and confirm deletion" ToolTipService.ShowOnDisabled="True"/>
-          <Button x:Name="NewPreset" Grid.Column="6" Content="Save as preset…" Width="132" Padding="12,4"
+          <Button x:Name="NewPreset" Grid.Column="7" Content="New preset" Width="104" Padding="12,4"
                   ToolTip="Save a copy of the current draft"/>
         </Grid>
         <StackPanel x:Name="PresetForm" Visibility="Collapsed">
@@ -230,16 +235,16 @@
       <Border Grid.Row="4" Background="{DynamicResource StudioPanel}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="0,1,0,0" Padding="14,8">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Button x:Name="StopCurve" Content="Stop curve" Background="{StaticResource StopBackground}" BorderBrush="{StaticResource StopBorder}"
-                    Foreground="#FFFFFF" AutomationProperties.Name="Stop running fan curve"/>
-            <Button x:Name="CancelCalibration" Content="Cancel calibration" Visibility="Collapsed" Margin="8,0,0,0"/>
-          </StackPanel>
-            <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+            <Button x:Name="CancelCalibration" Content="Cancel calibration" Visibility="Collapsed" Margin="0,0,8,0"/>
+            <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
+              <TextBlock x:Name="SavedCurve" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="CalibrationGuide" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,3,0,0">
+                <Hyperlink x:Name="CalibrationLink" Foreground="{DynamicResource StudioAccent}">Open RPM calibration</Hyperlink>
+              </TextBlock>
               <TextBlock x:Name="CurveStatus" Foreground="{DynamicResource StudioMutedText}" TextWrapping="Wrap"/>
               <ProgressBar x:Name="CalibrationProgress" Height="3" Minimum="0" Maximum="100" Background="{DynamicResource StudioControl}" Foreground="{DynamicResource StudioAccent}" BorderThickness="0" Margin="0,6,0,0" Visibility="Collapsed"/>
             </StackPanel>
-          <Button x:Name="SaveCurve" Grid.Column="2" Content="Start curve" Style="{StaticResource PrimaryButton}"
+          <Button x:Name="SaveCurve" Grid.Column="2" Content="Save for Balanced" Style="{StaticResource PrimaryButton}"
                   Background="{DynamicResource StudioAccent}" Foreground="{DynamicResource StudioOnAccent}"
                   VerticalAlignment="Center" Padding="16,8"/>
         </Grid>

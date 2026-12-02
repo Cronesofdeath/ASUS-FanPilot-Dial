@@ -19,7 +19,6 @@
       <Grid.RowDefinitions>
         <RowDefinition Height="48"/>
         <RowDefinition/>
-        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <Grid>
         <Grid.ColumnDefinitions>
@@ -88,6 +87,16 @@
                 IsChecked="True"
                 VerticalAlignment="Center"/>
             </Grid>
+            <Border BorderBrush="{DynamicResource StudioLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,11,0,0">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0">
+                  <Hyperlink x:Name="UpdateLink" Foreground="{DynamicResource StudioAccent}"
+                             NavigateUri="https://github.com/Cronesofdeath/ASUS-FanPilot-Dial/releases/latest"
+                             ToolTip="Open the latest GitHub release in your browser">Check for updates</Hyperlink>
+                </TextBlock>
+                <TextBlock x:Name="InstalledVersion" Foreground="{DynamicResource StudioMutedText}"/>
+              </DockPanel>
+            </Border>
           </StackPanel></ScrollViewer>
         </TabItem>
         <TabItem x:Name="KeyboardTab" Header="_Keyboard shortcut">
@@ -116,15 +125,29 @@
             <TextBlock Text="Single-key shortcuts also trigger during typing. System-reserved keys may be unavailable." Style="{StaticResource Detail}"/>
           </StackPanel>
         </TabItem>
+        <TabItem x:Name="HardwareTab" Header="_Hardware">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock Text="Hardware status" Foreground="{DynamicResource StudioText}" FontSize="17" FontWeight="SemiBold"/>
+              <TextBlock Text="Read-only sensor check" Style="{StaticResource Detail}" Margin="0,4,0,10"/>
+              <Border Background="{DynamicResource StudioPanel}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                <StackPanel>
+                  <DockPanel Margin="0,4,0,8"><TextBlock DockPanel.Dock="Right" x:Name="HelperStatus" Foreground="{DynamicResource StudioText}"/><TextBlock Text="ASUS helper"/></DockPanel>
+                  <DockPanel Margin="0,4,0,8"><TextBlock DockPanel.Dock="Right" x:Name="FanReadStatus" Foreground="{DynamicResource StudioText}"/><TextBlock Text="Fan RPM"/></DockPanel>
+                  <DockPanel Margin="0,4,0,8"><TextBlock DockPanel.Dock="Right" x:Name="CpuReadStatus" Foreground="{DynamicResource StudioText}"/><TextBlock Text="CPU temperature"/></DockPanel>
+                  <DockPanel Margin="0,4,0,8"><TextBlock DockPanel.Dock="Right" x:Name="GpuReadStatus" Foreground="{DynamicResource StudioText}"/><TextBlock Text="GPU temperature"/></DockPanel>
+                  <Border x:Name="HardwareHelpPanel" BorderBrush="{DynamicResource StudioLine}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,4,0,0">
+                    <DockPanel>
+                      <Button x:Name="HardwareRetry" DockPanel.Dock="Right" Content="Retry" MinWidth="72" Margin="10,0,0,0"/>
+                      <TextBlock x:Name="HardwareHelp" Style="{StaticResource Detail}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
       </TabControl>
-      <Button
-        x:Name="SettingsDone" Style="{StaticResource PrimaryButton}"
-        Grid.Row="2"
-        Content="_Close"
-        HorizontalAlignment="Right"
-        MinWidth="85"
-        IsDefault="True"
-        Margin="0,12,0,0"/>
     </Grid>
   </Border>
 </Window>

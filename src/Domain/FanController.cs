@@ -326,6 +326,8 @@ namespace FanPilot
                 throw new ArgumentException("Curve settings missing.");
             settings.Validate(fanCount, false);
             curves = settings.Clone();
+            if (!manual && released)
+                error = "";
             if (manual && mode == "Curve")
                 response = new CurveResponse(duties);
         }

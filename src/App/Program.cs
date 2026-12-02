@@ -45,12 +45,13 @@ namespace FanPilot
         {
             bool demo = args.Length == 1 && args[0] == "--demo";
             if (demo && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS")))
-                Environment.SetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS", System.IO.Path.Combine(AppPaths.Data, "simulation.json"));
+                Environment.SetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS", System.IO.Path.Combine(AppPaths.SettingsDirectory, "simulation.json"));
             bool background = args.Length == 1 && args[0] == "--startup";
             if (args.Length != 0 && !demo && !background)
                 return 2;
             string identity = WindowsIdentity.GetCurrent().User.Value;
-            using (Mutex single = new Mutex(false, "Local\\FanPilot.Experimental." + identity))
+            string mutexName = demo ? @"Local\FanPilot.Experimental.Preview." : @"Local\FanPilot.Experimental.";
+            using (Mutex single = new Mutex(false, mutexName + identity))
             {
                 bool owns;
                 try
@@ -64,7 +65,7 @@ namespace FanPilot
 
                 if (!owns)
                 {
-                    MessageBox.Show("ASUS FanPilot Dial is running in the system tray.", "ASUS FanPilot Dial");
+                    MessageBox.Show(demo ? "The FanPilot demo is already running." : "ASUS FanPilot Dial is running in the system tray.", "ASUS FanPilot Dial");
                     return 0;
                 }
 

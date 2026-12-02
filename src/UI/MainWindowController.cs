@@ -24,7 +24,10 @@ namespace FanPilot
         readonly IModeSource modeSource;
         readonly ModeTracker modeTracker = new ModeTracker();
         PerformanceMode activeProfile;
-        bool refreshingMode, profileOperation;
+        PerformanceMode? runningProfile;
+        string runningCurve;
+        bool pendingCurve;
+        bool refreshingMode;
         bool Following
         {
             get
@@ -140,7 +143,8 @@ namespace FanPilot
             demo = simulation;
             background = startInTray;
             deferredStartup = startInTray;
-            session = new FanSession(demo, Preferences.FilePath);
+            // The live builds share the reset marker so switching builds cannot bypass recovery.
+            session = new FanSession(demo, demo ? Preferences.FilePath : AppPaths.DailyPreferences);
             preferences = Preferences.Load();
             preferences.EnsureProfiles();
             activeProfile = preferences.ManualProfile.Value;
@@ -148,15 +152,23 @@ namespace FanPilot
             percent = preferences.Percent;
             DesktopTheme.Apply(preferences.ThemeIndex);
             Window = DesktopTheme.LoadWindow("Shell.xaml");
+            var buildBadge = (TextBlock)Window.FindName("Badge");
+            buildBadge.Text = demo ? "Preview" : "Candidate";
+            buildBadge.Visibility = demo || AppPaths.IsHardwareCandidate ? Visibility.Visible : Visibility.Collapsed;
             if (background)
                 Window.Opacity = 0;
             WindowFrame.Apply(Window);
-            Window.Title = demo ? "ASUS FanPilot Dial · Preview" : "ASUS FanPilot Dial";
+            Window.Title = demo ? "ASUS FanPilot Dial · Preview" : AppPaths.IsHardwareCandidate ? "ASUS FanPilot Dial · Candidate" : "ASUS FanPilot Dial";
             System.Drawing.Icon icon;
             using (Stream resource = typeof(MainWindowController).Assembly.GetManifestResourceStream("FanPilot.ico"))
                 icon = new System.Drawing.Icon(resource);
             Window.Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            settings = new SettingsController(Window, preferences, allowTestInput, ShowError);
+            settings = new SettingsController(Window, preferences, allowTestInput, demo, ShowError);
+            settings.HardwareRetry += async delegate
+            {
+                if (session.Connected && !session.IsBusy && !changingManual && !exiting)
+                    await SendAsync("POLL");
+            };
             settings.ToggleRequested += async delegate
             {
                 await ToggleAsync();
@@ -243,11 +255,15 @@ namespace FanPilot
                     ShowError(exception.Message);
                 }
             };
+            Find<Button>("ApplySavedCurve").Click += async delegate
+            {
+                await ApplySavedCurveAsync();
+            };
             Find<Button>("EditCurves").Click += delegate
             {
                 ShowCurves();
             };
-            Find<ComboBox>("ControlMode").SelectionChanged += async delegate
+            Find<ComboBox>("ControlMode").SelectionChanged += delegate
             {
                 if (syncing)
                     return;
@@ -261,8 +277,6 @@ namespace FanPilot
                     ShowError(exception.Message);
                 }
 
-                if (CurrentSnapshot.Manual)
-                    await ChangeManualAsync(false);
                 Render();
             };
             toggle.Click += async delegate
@@ -436,7 +450,9 @@ namespace FanPilot
             catch (ArgumentException)
             {
                 target.Text = percent.ToString();
-                Find<TextBlock>("ModeHelp").Text = "Valid range: 40–100%.";
+                var help = Find<TextBlock>("ModeHelp");
+                help.Text = "Enter a PWM duty from 40 to 100%.";
+                help.Visibility = Visibility.Visible;
                 return false;
             }
         }
@@ -451,7 +467,7 @@ namespace FanPilot
         void Remember()
         {
             preferences.Percent = percent;
-            Find<TextBlock>("ModeHelp").Text = "Manual mode overrides firmware control.";
+            Find<TextBlock>("ModeHelp").Visibility = Visibility.Collapsed;
             try
             {
                 preferences.Save();
@@ -466,13 +482,13 @@ namespace FanPilot
         {
             edit.Stop();
             Remember();
-            if (session.Connected && !CurveSelected && !CurrentSnapshot.Calibrating)
+            if (session.Connected && !CurveSelected && !CurrentSnapshot.Calibrating && CurrentSnapshot.Mode != "Curve")
                 await SendAsync("CONFIG|Percent|" + percent);
         }
 
         async Task MigrateStartupAsync()
         {
-            if (demo || !StartupTask.LegacyEnabled)
+            if (demo || AppPaths.IsHardwareCandidate || !StartupTask.LegacyEnabled)
                 return;
             try
             {
@@ -556,10 +572,23 @@ namespace FanPilot
                 CurveSettings profile = preferences.Profiles.Get(activeProfile);
                 profile.Validate(fanCount, false);
                 await SendAsync("CURVE|" + CurveCodec.Encode(profile));
-                if (preferences.Calibration != null)
+                FanCalibration calibration = preferences.Calibration;
+                if (demo && calibration == null)
                 {
-                    preferences.Calibration.Validate(fanCount);
-                    await SendAsync("CALIBRATION|" + CurveCodec.Encode(preferences.Calibration));
+                    // Derived from DemoHardware's full-duty simulated RPM.
+                    calibration = new FanCalibration
+                    {
+                        Id = "demo-rpm-scale",
+                        CreatedUtc = DateTime.UtcNow,
+                        MaximumOnly = true,
+                        Maxima = new[] { 5200, 5000 }
+                    };
+                }
+
+                if (calibration != null)
+                {
+                    calibration.Validate(fanCount);
+                    await SendAsync("CALIBRATION|" + CurveCodec.Encode(calibration));
                 }
             }
             catch (ArgumentException exception)
@@ -590,13 +619,18 @@ namespace FanPilot
                 if (enabled && CurveSelected)
                 {
                     if (CurrentSnapshot.Calibration == null)
-                        throw new ArgumentException("Measure maximum RPM in Fan curves before starting an RPM curve.");
+                        throw new ArgumentException("RPM calibration is required before starting a curve.");
                     if (!ProfileAvailable)
                         throw new ArgumentException("G-Helper mode unavailable. Turn off mode following to select a profile manually.");
                     CurveSettings profile = preferences.Profiles.Get(activeProfile);
                     profile.Validate(CurrentSnapshot.Rpms.Length, true);
-                    await SendAsync("CURVE|" + CurveCodec.Encode(profile));
-                    await SendAsync("ENABLECURVE");
+                    string encoded = CurveCodec.Encode(profile);
+                    await SendAsync("CURVE|" + encoded);
+                    if (CurrentSnapshot.Connected && String.IsNullOrEmpty(CurrentSnapshot.Error))
+                    {
+                        await SendAsync("ENABLECURVE");
+                        ConfirmRunningCurve(activeProfile, encoded);
+                    }
                 }
                 else
                 {
@@ -622,53 +656,77 @@ namespace FanPilot
             }
         }
 
-        async Task ApplyCurveAsync(PerformanceMode mode, CurveSettings profile, bool enabled)
+        bool CurveRunning
         {
-            if (mode != activeProfile || !ProfileAvailable)
-                throw new ArgumentException("This is a preview profile. The laptop mode has not changed.");
-            profileOperation = true;
+            get { return CurrentSnapshot.Connected && CurrentSnapshot.Manual && CurrentSnapshot.Mode == "Curve"; }
+        }
+
+        void ConfirmRunningCurve(PerformanceMode mode, string encoded)
+        {
+            if (CurveRunning && String.IsNullOrEmpty(CurrentSnapshot.Error))
+            {
+                runningProfile = mode;
+                runningCurve = encoded;
+                UpdateSavedCurve();
+            }
+        }
+
+        void UpdateSavedCurve()
+        {
+            pendingCurve = CurveRunning && runningProfile.HasValue &&
+                CurveCodec.Encode(preferences.Profiles.Get(runningProfile.Value)) != runningCurve;
+            Render();
+        }
+
+        async Task ApplySavedCurveAsync()
+        {
+            if (!CurveRunning || !pendingCurve || !runningProfile.HasValue || changingManual || exiting)
+                return;
+            await SendProfileAsync(runningProfile.Value);
+        }
+
+        async Task SendProfileAsync(PerformanceMode mode)
+        {
+            CurveSettings profile = preferences.Profiles.Get(mode);
+            changingManual = true;
+            requestedManual = true;
+            Render();
             try
             {
-                profile.Validate(CurrentSnapshot.Rpms.Length, enabled);
-                CurveSettings previous = preferences.Profiles.Get(mode);
-                bool? previousControl = preferences.UseCurveControl;
-                preferences.Profiles.Set(mode, profile);
-                if (enabled)
-                    preferences.UseCurveControl = true;
+                string validationError = null;
                 try
                 {
-                    preferences.Save();
+                    profile.Validate(CurrentSnapshot.Rpms.Length, true);
                 }
-                catch
+                catch (ArgumentException exception)
                 {
-                    preferences.Profiles.Set(mode, previous);
-                    preferences.UseCurveControl = previousControl;
-                    throw;
+                    validationError = exception.Message;
                 }
 
-                if (enabled)
+                if (validationError != null)
                 {
-                    if (CurrentSnapshot.Manual && CurrentSnapshot.Mode != "Curve")
-                        await ChangeManualAsync(false);
-                    syncing = true;
-                    Find<ComboBox>("ControlMode").SelectedIndex = 1;
-                    syncing = false;
+                    await SendAsync("DISABLE");
+                    ShowError("Profile needs setup. " + validationError);
+                    return;
                 }
 
-                if (enabled && !(CurrentSnapshot.Manual && CurrentSnapshot.Mode == "Curve"))
-                    await ChangeManualAsync(true);
-                else
-                    await SendAsync("CURVE|" + CurveCodec.Encode(profile));
+                string encoded = CurveCodec.Encode(profile);
+                await SendAsync("CURVE|" + encoded);
+                ConfirmRunningCurve(mode, encoded);
+                if (!CurveRunning && String.IsNullOrEmpty(CurrentSnapshot.Error))
+                    ShowError("The helper did not apply the cooling profile.");
             }
             finally
             {
-                profileOperation = false;
+                changingManual = false;
+                requestedManual = null;
+                Render();
             }
         }
 
         internal async Task RefreshModeAsync()
         {
-            if (refreshingMode || changingManual || profileOperation || exiting)
+            if (refreshingMode || changingManual || exiting)
                 return;
             PerformanceMode? previousDetection = modeTracker.DetectedMode;
             refreshingMode = true;
@@ -679,7 +737,7 @@ namespace FanPilot
                 {
                     return modeSource.Read();
                 });
-                if (changingManual || profileOperation || session.IsBusy || exiting)
+                if (changingManual || session.IsBusy || exiting)
                     return;
                 bool curveOrCalibration = CurrentSnapshot.Mode == "Curve" || CurrentSnapshot.Calibrating;
                 if (!modeTracker.Observe(read, Following && read != activeProfile && curveOrCalibration))
@@ -721,43 +779,10 @@ namespace FanPilot
             if (CurrentSnapshot.Calibrating)
                 await SendAsync("DISABLE");
             activeProfile = mode;
-            CurveSettings profile = preferences.Profiles.Get(mode);
-            if (!wasCurve)
-            {
+            if (wasCurve)
+                await SendProfileAsync(mode);
+            else
                 Render();
-                return;
-            }
-
-            changingManual = true;
-            requestedManual = true;
-            Render();
-            try
-            {
-                string rejected = null;
-                try
-                {
-                    profile.Validate(CurrentSnapshot.Rpms.Length, true);
-                }
-                catch (ArgumentException exception)
-                {
-                    rejected = exception.Message;
-                }
-
-                if (rejected != null)
-                {
-                    await SendAsync("DISABLE");
-                    ShowError("Profile needs setup: " + rejected);
-                    return;
-                }
-
-                await SendAsync("CURVE|" + CurveCodec.Encode(profile));
-            }
-            finally
-            {
-                changingManual = false;
-                requestedManual = null;
-                Render();
-            }
         }
 
         async Task ToggleAsync()
@@ -777,7 +802,14 @@ namespace FanPilot
 
         void Render()
         {
-            syncing = true;
+            if (!CurveRunning)
+            {
+                runningProfile = null;
+                runningCurve = null;
+                pendingCurve = false;
+            }
+
+            settings.UpdateHardwareStatus(CurrentSnapshot, session.Stale, starting);
             if (!Window.IsVisible)
             {
                 if (curves != null && curves.Window.IsVisible)
@@ -786,31 +818,41 @@ namespace FanPilot
                 return;
             }
 
+            syncing = true;
             bool displayed = requestedManual ?? CurrentSnapshot.Manual;
             if (toggle.IsChecked != displayed)
                 toggle.IsChecked = displayed;
             Find<ComboBox>("ActiveProfile").SelectedIndex = Following ? FollowModeIndex : ModeIndex(activeProfile);
             syncing = false;
             Find<ComboBox>("ActiveProfile").IsEnabled = !changingManual && !CurrentSnapshot.Calibrating;
-            Find<TextBlock>("ModeLinkState").Text = "G-Helper   /   " + (modeTracker.DetectedMode.HasValue ? modeTracker.DetectedMode.ToString() : "Unavailable");
-            Find<TextBlock>("CoolingLabel").Text = Following && !ProfileAvailable ? "FANPILOT COOLING · WAITING" : "FANPILOT · " + activeProfile.ToString().ToUpperInvariant() + " COOLING";
-            Find<TextBlock>("ControlAction").Text = CurrentSnapshot.Calibrating ? "Calibrating" : CurveSelected ? (displayed ? "Stop curve" : "Start curve") : (displayed ? "Stop fixed PWM" : "Start fixed PWM");
+            Find<TextBlock>("ModeLinkState").Text = modeTracker.DetectedMode.HasValue ? modeTracker.DetectedMode.ToString() : "Unavailable";
+            Find<ComboBox>("ActiveProfile").ToolTip = Following && !ProfileAvailable ? "Waiting for G-Helper to report its mode." : "Choose a FanPilot profile or follow G-Helper.";
+            bool curveAction = CurrentSnapshot.Manual ? CurrentSnapshot.Mode == "Curve" : CurveSelected;
+            Find<TextBlock>("ControlAction").Text = CurrentSnapshot.Calibrating ? "Calibrating" : curveAction ? (displayed ? "Stop curve" : "Start curve") : (displayed ? "Stop fixed PWM" : "Start fixed PWM");
+            var apply = Find<Button>("ApplySavedCurve");
+            apply.Visibility = pendingCurve && CurveRunning ? Visibility.Visible : Visibility.Collapsed;
+            apply.IsEnabled = !changingManual && !session.Stale && !exiting;
             bool live = CurrentSnapshot.Connected && CurrentSnapshot.Valid && session.Connected && !session.Stale;
-            Find<TextBlock>("Badge").Text = session.Stale ? "STALE READINGS" : demo ? "PREVIEW" : !live ? "UNAVAILABLE" : CurrentSnapshot.Mode == "Curve" ? "CURVE" : CurrentSnapshot.Manual ? "FIXED" : "LIVE";
+            string dot = !CurrentSnapshot.ReleaseConfirmed && !CurrentSnapshot.Manual || session.Stale
+                ? "WarningText" : live && CurrentSnapshot.Manual ? "StatusRunning" : "MutedText";
+            var statusDot = Find<System.Windows.Shapes.Ellipse>("StatusDot");
+            var brush = DesktopTheme.Brush(dot);
+            if (statusDot.Fill != brush)
+                statusDot.Fill = brush;
             Find<TextBlock>("Cpu").Text = live ? "CPU  " + CurrentSnapshot.Temperature + " °C" : "CPU  — °C";
             Find<TextBlock>("ControlStatus").Text = ControlStatus(live);
             toggle.IsEnabled = live && (CurrentSnapshot.Manual || CurrentSnapshot.ReleaseConfirmed) && !CurrentSnapshot.Calibrating && !changingManual && !starting && !exiting;
             Find<ComboBox>("ControlMode").IsEnabled = !CurrentSnapshot.Calibrating && !changingManual;
-            slider.IsEnabled = target.IsEnabled = Find<Button>("Plus").IsEnabled = Find<Button>("Minus").IsEnabled = !CurveSelected && !CurrentSnapshot.Calibrating;
-            Find<TextBlock>("ModeHelp").Text = CurveSelected ? "Temperature-based fan control" : "Fixed PWM duty · 40–100%";
+            slider.IsEnabled = target.IsEnabled = Find<Button>("Plus").IsEnabled = Find<Button>("Minus").IsEnabled = !CurveSelected && !CurveRunning && !CurrentSnapshot.Calibrating;
+            if (CurveSelected)
+                Find<TextBlock>("ModeHelp").Visibility = Visibility.Collapsed;
             Find<TextBlock>("Gpu").Text = live && CurrentSnapshot.GpuTemperature.HasValue ? "GPU  " + CurrentSnapshot.GpuTemperature.Value + " °C" : "GPU  — °C";
             Find<FrameworkElement>("FixedTarget").Visibility = CurveSelected ? Visibility.Collapsed : Visibility.Visible;
             slider.Visibility = Find<FrameworkElement>("FixedRange").Visibility = CurveSelected ? Visibility.Collapsed : Visibility.Visible;
-            Find<TextBlock>("SpeedTarget").Text = CurveSelected ? "CPU / GPU temperature curves" : "Direct PWM control";
             if (curveLayout != CurveSelected)
             {
                 curveLayout = CurveSelected;
-                Window.Height = Math.Max(Window.MinHeight, curveLayout ? 445 : 550);
+                Window.Height = Math.Max(Window.MinHeight, curveLayout ? 405 : 550);
             }
 
             if (curves != null && curves.Window.IsVisible)
@@ -847,13 +889,13 @@ namespace FanPilot
                 return "Automatic · firmware control";
             if (!live)
                 return session.Stale ? "Waiting for fresh readings" : "Hardware unavailable";
-            return CurrentSnapshot.Calibrating ? "Calibration in progress" : CurrentSnapshot.Manual ? (CurrentSnapshot.Mode == "Curve" ? activeProfile + " curve running" : "Fixed PWM running") : "Firmware control";
+            return CurrentSnapshot.Calibrating ? "Calibration in progress" : CurrentSnapshot.Manual ? (CurrentSnapshot.Mode == "Curve" ? (runningProfile.HasValue && runningProfile.Value != activeProfile ? runningProfile + " curve running" : "Curve running") : "Fixed PWM running") : "Firmware control";
         }
 
         void ShowCurves()
         {
             if (curves == null)
-                curves = new CurveEditorController(Window, preferences, ApplyCurveAsync, SendAsync);
+                curves = new CurveEditorController(Window, preferences, UpdateSavedCurve, SendAsync);
             RefreshCurveEditor();
             curves.Show();
         }
@@ -863,7 +905,7 @@ namespace FanPilot
             if (curves == null)
                 return;
             curves.Transitioning = changingManual;
-            curves.SetTargetMode(activeProfile, ProfileAvailable, Following, modeTracker.DetectedMode);
+            curves.SetTargetMode(activeProfile, ProfileAvailable, Following, modeTracker.DetectedMode, runningProfile);
             curves.Update(CurrentSnapshot, session.Stale);
         }
 

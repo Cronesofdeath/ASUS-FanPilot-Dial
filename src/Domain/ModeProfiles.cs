@@ -24,6 +24,28 @@ namespace FanPilot
         public CurveSettings Balanced;
         [DataMember]
         public CurveSettings Turbo;
+        [DataMember(EmitDefaultValue = false)]
+        internal string SilentPreset;
+        [DataMember(EmitDefaultValue = false)]
+        internal string BalancedPreset;
+        [DataMember(EmitDefaultValue = false)]
+        internal string TurboPreset;
+
+        internal string PresetName(PerformanceMode mode)
+        {
+            return mode == PerformanceMode.Silent ? SilentPreset : mode == PerformanceMode.Turbo ? TurboPreset : BalancedPreset;
+        }
+
+        internal void SetPresetName(PerformanceMode mode, string name)
+        {
+            if (mode == PerformanceMode.Silent)
+                SilentPreset = name;
+            else if (mode == PerformanceMode.Turbo)
+                TurboPreset = name;
+            else
+                BalancedPreset = name;
+        }
+
         public static bool IsValid(PerformanceMode mode)
         {
             return mode == PerformanceMode.Silent || mode == PerformanceMode.Balanced || mode == PerformanceMode.Turbo;

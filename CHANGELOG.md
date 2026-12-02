@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.0
+
+- Put both fan gauges first on a compact dashboard, with G-Helper mode and FanPilot cooling side by side.
+- Remember the saved preset for each profile and hold the current editor tab during G-Helper mode changes.
+- Save drafts without sending fan commands. Start, stop, and apply a saved running curve from the dashboard.
+- Add hardware status in Settings and a link that jumps to RPM calibration when the scale is missing.
+- Show the installed version and link to the latest GitHub release from Settings.
+- Keep the Stop label tied to the active fan-control method and report a rejected profile switch without claiming it is running.
+
 ## v1.0.0 Experimental
 
 First public experimental release of ASUS FanPilot Dial.

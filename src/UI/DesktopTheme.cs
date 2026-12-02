@@ -112,6 +112,7 @@ namespace FanPilot
             SetBrush("Text", "#E8EBF2");
             SetBrush("MutedText", "#A7B2C4");
             SetBrush("WarningText", "#F3B4A7");
+            SetBrush("StatusRunning", "#ACD4B9");
             SetBrush("SwitchThumb", "#F4F6FA");
             SetBrush("NoticeSurface", "#30281E");
             SetBrush("NoticeBorder", "#645035");

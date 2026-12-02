@@ -163,7 +163,7 @@ namespace FanPilot
             if (RpmAxis && Calibration == null)
             {
                 Text(context, "CALIBRATION REQUIRED", 18, Math.Max(30, ActualHeight / 2 - 14), muted);
-                Text(context, "Measure maximum RPM to set this scale.", 18, Math.Max(48, ActualHeight / 2 + 6), muted);
+                Text(context, "Open RPM calibration below.", 18, Math.Max(48, ActualHeight / 2 + 6), muted);
                 return;
             }
 

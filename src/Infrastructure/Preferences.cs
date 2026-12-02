@@ -82,7 +82,7 @@ namespace FanPilot
             get
             {
                 string test = Environment.GetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS");
-                return String.IsNullOrEmpty(test) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FanPilotDial", "settings.json") : test;
+                return String.IsNullOrEmpty(test) ? Path.Combine(AppPaths.SettingsDirectory, "settings.json") : test;
             }
         }
 
@@ -101,7 +101,10 @@ namespace FanPilot
                 if (!File.Exists(path) && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS")))
                 {
                     var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    path = Path.Combine(local, "FanPilotStudio", "settings.json");
+                    // On first launch, inherit existing settings without writing back to them.
+                    path = AppPaths.DailyPreferences;
+                    if (!File.Exists(path))
+                        path = Path.Combine(local, "FanPilotStudio", "settings.json");
                     if (!File.Exists(path))
                         path = Path.Combine(local, "FanPilotExperimental", "settings.json");
                 }

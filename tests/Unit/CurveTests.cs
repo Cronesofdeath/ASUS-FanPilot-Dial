@@ -226,6 +226,11 @@ static partial class Tests
                 Check(!s.Manual && s.ReleaseConfirmed, "Lost GPU override");
                 g.Value = 50;
                 Check(!c.Poll(now.AddSeconds(2)).Manual, "Auto enabled");
+                c.ConfigureCurve(new CurveSettings());
+                s = c.GetSnapshot();
+                Check(!s.Manual && String.IsNullOrEmpty(s.Error), "Accepted configuration still reports the prior GPU failure");
+                c.EnableCurve(now.AddSeconds(3));
+                Check(c.GetSnapshot().Manual, "Explicit restart did not acquire control after GPU recovery");
             }
         });
         Run("stale GPU sample releases curve", delegate

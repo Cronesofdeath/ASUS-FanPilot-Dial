@@ -1,4 +1,4 @@
-﻿param([switch]$Test, [string]$OutputDirectory)
+param([switch]$Test, [string]$OutputDirectory, [switch]$HardwareCandidate)
 $ErrorActionPreference = 'Stop'
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot 'bin\app' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -14,7 +14,8 @@ $resources = @(
     "/resource:$PSScriptRoot\src\UI\Curves.xaml,Curves.xaml",
     "/resource:$PSScriptRoot\src\UI\Theme.xaml,Theme.xaml"
 )
-& "$framework\csc.exe" /nologo /optimize+ /warn:4 /warnaserror+ /platform:x64 /target:winexe /main:FanPilot.Program "/out:$output\ASUS FanPilot Dial.exe" "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\assets\FanPilot.ico" @references @resources @sources
+$defines = @(if ($HardwareCandidate) { '/define:FANPILOT_HARDWARE_CANDIDATE' })
+& "$framework\csc.exe" @defines /nologo /optimize+ /warn:4 /warnaserror+ /platform:x64 /target:winexe /main:FanPilot.Program "/out:$output\ASUS FanPilot Dial.exe" "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\assets\FanPilot.ico" @references @resources @sources
 if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
 Write-Output "Built $output\ASUS FanPilot Dial.exe"
 if ($Test) { & (Join-Path $PSScriptRoot 'test.ps1') -AppDirectory $output -SkipBuild }

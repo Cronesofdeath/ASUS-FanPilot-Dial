@@ -23,6 +23,33 @@ namespace FanPilot
             }
         }
 
+        internal static bool IsHardwareCandidate
+        {
+            get
+            {
+#if FANPILOT_HARDWARE_CANDIDATE
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
+
+        internal static string DailyPreferences
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FanPilotDial", "settings.json"); }
+        }
+
+        internal static string SettingsDirectory
+        {
+            get
+            {
+                return IsHardwareCandidate
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FanPilotDialCandidate")
+                    : Path.GetDirectoryName(DailyPreferences);
+            }
+        }
+
         public static string Cache
         {
             get
@@ -35,7 +62,7 @@ namespace FanPilot
         {
             get
             {
-                return Path.Combine(Data, "startup.log");
+                return Path.Combine(Ensure(SettingsDirectory), "startup.log");
             }
         }
 
