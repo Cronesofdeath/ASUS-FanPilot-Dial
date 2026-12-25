@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.2.0](https://github.com/Cronesofdeath/ASUS-FanPilot-Dial/releases/tag/v1.2.0)
+
+### Fixed
+
+- **Follow G-Helper** continues to detect the performance mode when G-Helper runs as administrator.
+- Dashboard warnings survive sensor refreshes. An unconfirmed firmware reset still requires explicit recovery.
+- The dashboard, tray toggle and global shortcut can no longer interrupt calibration. **Restore firmware control** remains available.
+
+### Changed
+
+- FanPilot tries `settings.json.bak` when it cannot read the main settings file. The next save preserves the damaged file as `settings.json.damaged`.
+- **Older copy** identifies a saved profile that differs from its library preset. Updating a preset leaves the running curve alone.
+- FanPilot caches unchanged G-Helper settings and reuses the process handle when Windows allows it.
+- Startup and bridge logs rotate at 512 KiB, with one previous file retained per log.
+
 ## v1.1.0
 
 - Put both fan gauges first on a compact dashboard, with G-Helper mode and FanPilot cooling side by side.

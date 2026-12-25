@@ -56,8 +56,7 @@ namespace FanPilot
             CurveSettings previous = preferences.Profiles.Get(EditingMode);
             string previousPreset = preferences.Profiles.PresetName(EditingMode);
             var preset = Find<ComboBox>("PresetList").SelectedItem as CurvePreset;
-            string name = preset != null && SameCurve(preset.Curve, Draft) ? preset.Name :
-                SameCurve(previous, Draft) ? previousPreset : null;
+            string name = preset != null && SameCurve(preset.Curve, Draft) ? preset.Name : SameCurve(previous, Draft) ? previousPreset : null;
             preferences.Profiles.Set(EditingMode, Draft);
             preferences.Profiles.SetPresetName(EditingMode, name);
             try
@@ -78,12 +77,7 @@ namespace FanPilot
 
         static bool SameCurve(CurveSettings left, CurveSettings right)
         {
-            return left.Shared == right.Shared &&
-                (left.Fan1Source ?? FanTemperatureSource.Hotter) == (right.Fan1Source ?? FanTemperatureSource.Hotter) &&
-                (left.Fan2Source ?? FanTemperatureSource.Hotter) == (right.Fan2Source ?? FanTemperatureSource.Hotter) &&
-                left.FanShift == right.FanShift && left.HysteresisUp == right.HysteresisUp &&
-                left.HysteresisDown == right.HysteresisDown && left.CpuFallback == right.CpuFallback &&
-                SamePoints(left.Cpu, right.Cpu) && SamePoints(left.Gpu, right.Gpu);
+            return left.Shared == right.Shared && (left.Fan1Source ?? FanTemperatureSource.Hotter) == (right.Fan1Source ?? FanTemperatureSource.Hotter) && (left.Fan2Source ?? FanTemperatureSource.Hotter) == (right.Fan2Source ?? FanTemperatureSource.Hotter) && left.FanShift == right.FanShift && left.HysteresisUp == right.HysteresisUp && left.HysteresisDown == right.HysteresisDown && left.CpuFallback == right.CpuFallback && SamePoints(left.Cpu, right.Cpu) && SamePoints(left.Gpu, right.Gpu);
         }
 
         static bool SamePoints(CurvePoint[] left, CurvePoint[] right)
@@ -583,10 +577,14 @@ namespace FanPilot
             try
             {
                 string prompt = presets.Length == 0 ? "No saved presets" : "Choose a preset";
-                list.ItemsSource = new object[] { prompt }.Concat(presets).ToArray();
+                list.ItemsSource = new object[]
+                {
+                    prompt
+                }.Concat(presets).ToArray();
                 list.IsEnabled = presets.Length > 0;
                 var selected = presets.FirstOrDefault(preset => String.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase));
-                list.SelectedItem = selected ?? (object)prompt;
+                // A changed library entry must be selectable again to load its new values.
+                list.SelectedItem = selected != null && SameCurve(selected.Curve, Draft) ? (object)selected : prompt;
             }
             finally
             {
@@ -599,8 +597,11 @@ namespace FanPilot
         void UpdatePresetStatus()
         {
             string name = preferences.Profiles.PresetName(EditingMode);
-            Find<TextBlock>("SavedCurve").Text = "Saved for " + EditingMode + " · " + (name ?? "Custom");
-            Find<TextBlock>("SavedCurve").ToolTip = name;
+            var linked = name == null ? null : Find<ComboBox>("PresetList").Items.OfType<CurvePreset>().FirstOrDefault(item => String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+            bool changed = name != null && (linked == null || !SameCurve(savedCurve, linked.Curve));
+            var label = Find<TextBlock>("SavedCurve");
+            label.Text = "Saved for " + EditingMode + " · " + (changed ? "Older copy · " : "") + (name ?? "Custom");
+            label.ToolTip = changed ? "The saved curve differs from " + name + ". Select the preset and save to replace it." : name;
             var selected = Find<ComboBox>("PresetList").SelectedItem as CurvePreset;
             bool dirty = !SameCurve(savedCurve, Draft);
             Find<TextBlock>("PresetStatus").Text = dirty && selected != null ? "Unsaved preview" : dirty ? "Unsaved changes" : "";

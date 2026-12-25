@@ -287,8 +287,7 @@ namespace FanPilot
                 if (Get<CheckBox>("Startup").IsEnabled)
                     throw new Exception("Simulated mode can change Windows startup.");
                 var updateLink = Get<System.Windows.Documents.Hyperlink>("UpdateLink");
-                if (!Get<TextBlock>("InstalledVersion").IsVisible || Get<TextBlock>("InstalledVersion").Text != "Version " + typeof(Preferences).Assembly.GetName().Version.ToString(3) ||
-                    updateLink.NavigateUri.AbsoluteUri != "https://github.com/Cronesofdeath/ASUS-FanPilot-Dial/releases/latest")
+                if (!Get<TextBlock>("InstalledVersion").IsVisible || Get<TextBlock>("InstalledVersion").Text != "Version " + typeof(Preferences).Assembly.GetName().Version.ToString(3) || updateLink.NavigateUri.AbsoluteUri != "https://github.com/Cronesofdeath/ASUS-FanPilot-Dial/releases/latest")
                     throw new Exception("Settings version or update link is incorrect.");
                 Image("FanPilot-settings.png");
                 Get<TabControl>("SettingsTabs").SelectedIndex = 1;
@@ -305,8 +304,7 @@ namespace FanPilot
                 Image("FanPilot-settings-keyboard.png");
                 Get<TabControl>("SettingsTabs").SelectedIndex = 2;
                 settingsWindow.UpdateLayout();
-                if (Get<TextBlock>("HelperStatus").Text != "Connected" || !Get<TextBlock>("FanReadStatus").Text.Contains("2 fans") ||
-                    Get<Button>("HardwareRetry").Visibility != Visibility.Collapsed)
+                if (Get<TextBlock>("HelperStatus").Text != "Connected" || !Get<TextBlock>("FanReadStatus").Text.Contains("2 fans") || Get<Button>("HardwareRetry").Visibility != Visibility.Collapsed)
                     throw new Exception("Healthy hardware status is incorrect.");
                 int? previousGpu = state.GpuTemperature;
                 state.GpuTemperature = null;
@@ -808,12 +806,39 @@ namespace FanPilot
             editor.SelectProfile(PerformanceMode.Turbo);
             if (((CurvePreset)presetList.SelectedItem).Name != "Test quiet")
                 throw new Exception("Returning to the profile lost its preset.");
-            using (var reopened = new CurveEditorController(window, Preferences.Load(), delegate { }, delegate { return Task.FromResult(true); }))
+            using (var reopened = new CurveEditorController(window, Preferences.Load(), delegate
+            {
+            }, delegate
+            {
+                return Task.FromResult(true);
+            }))
             {
                 reopened.SelectProfile(PerformanceMode.Turbo);
                 if (((CurvePreset)reopened.Find<ComboBox>("PresetList").SelectedItem).Name != "Test quiet")
                     throw new Exception("A new editor did not restore the saved preset.");
             }
+
+            editor.Draft.Cpu = editor.Draft.Gpu = ConstantProfile(85).Cpu;
+            Click(editor.Find<Button>("UpdatePreset"));
+            Click(editor.Find<Button>("SavePreset"));
+            if (!editor.Find<TextBlock>("SavedCurve").Text.Contains("Older copy") || Preferences.Load().Profiles.Get(PerformanceMode.Turbo).Cpu[0].Duty != 95)
+                throw new Exception("Updating the library did not distinguish the saved profile.");
+            using (var reopened = new CurveEditorController(window, Preferences.Load(), delegate
+            {
+            }, delegate
+            {
+                return Task.FromResult(true);
+            }))
+            {
+                reopened.SelectProfile(PerformanceMode.Turbo);
+                var choices = reopened.Find<ComboBox>("PresetList");
+                if (choices.SelectedIndex != 0 || reopened.Draft.Cpu[0].Duty != 95)
+                    throw new Exception("Old copy was presented as the current preset.");
+                choices.SelectedItem = choices.Items.OfType<CurvePreset>().Single(p => p.Name == "Test quiet");
+                if (reopened.Draft.Cpu[0].Duty != 85)
+                    throw new Exception("Updated preset could not be loaded.");
+            }
+
             editor.Draft.Cpu = editor.Draft.Gpu = ConstantProfile(80).Cpu;
             Click(editor.Find<Button>("SaveCurve"));
             if (Preferences.Load().Profiles.PresetName(PerformanceMode.Turbo) != null)
@@ -884,6 +909,8 @@ namespace FanPilot
             try
             {
                 app.Show();
+                if (Get<Button>("DismissNotice").Visibility != Visibility.Collapsed || Get<Button>("Retry").Visibility != Visibility.Visible)
+                    throw new Exception("Unconfirmed reset warning can be dismissed.");
                 if (Get<TextBlock>("ControlStatus").Text != "Firmware reset unconfirmed" || !editor.Find<TextBlock>("CurveStatus").Text.Contains("reset unconfirmed"))
                     throw new Exception("Failed reset was presented as confirmed firmware control.");
             }
@@ -915,6 +942,8 @@ namespace FanPilot
             await app.RefreshModeAsync();
             if (state.Manual || !state.ReleaseConfirmed)
                 throw new Exception("Unexpected mode-source failure retained control.");
+            if (!Get<TextBlock>("NoticeText").Text.Contains("Mode following"))
+                throw new Exception("Mode failure was not displayed.");
             source.Fail = false;
             var profileSelector = Get<ComboBox>("ActiveProfile");
             if (!profileSelector.IsEnabled || profileSelector.SelectedIndex != 3)
@@ -943,11 +972,7 @@ namespace FanPilot
             var status = Get<TextBlock>("ControlStatus");
             var edit = Get<Button>("EditCurves");
             double footerY = methodSelector.TranslatePoint(new Point(0, methodSelector.ActualHeight / 2), window).Y;
-            if (Math.Abs(edit.TranslatePoint(new Point(0, edit.ActualHeight / 2), window).Y - footerY) > 1 ||
-                Math.Abs(status.TranslatePoint(new Point(0, status.ActualHeight / 2), window).Y - footerY) > 1 ||
-                Get<ComboBox>("ActiveProfile").TranslatePoint(new Point(), window).X +
-                    Get<ComboBox>("ActiveProfile").ActualWidth >= Get<TextBlock>("Cpu").TranslatePoint(new Point(), window).X ||
-                Get<ScrollViewer>("MainScroll").ScrollableHeight > 1)
+            if (Math.Abs(edit.TranslatePoint(new Point(0, edit.ActualHeight / 2), window).Y - footerY) > 1 || Math.Abs(status.TranslatePoint(new Point(0, status.ActualHeight / 2), window).Y - footerY) > 1 || Get<ComboBox>("ActiveProfile").TranslatePoint(new Point(), window).X + Get<ComboBox>("ActiveProfile").ActualWidth >= Get<TextBlock>("Cpu").TranslatePoint(new Point(), window).X || Get<ScrollViewer>("MainScroll").ScrollableHeight > 1)
                 throw new Exception("Compact dashboard controls do not fit at minimum size.");
             window.Width = 650;
             window.UpdateLayout();
@@ -957,11 +982,21 @@ namespace FanPilot
                 throw new Exception("Stop curve should appear as a red dashboard action.");
             Image("Studio-dashboard.png");
             editor.Show();
-            state.Rpms = new[] { state.Rpms[0] };
+            state.Rpms = new[]
+            {
+                state.Rpms[0]
+            };
             profileSelector.SelectedIndex = 0;
             await Until(() => !state.Manual && state.ReleaseConfirmed, "Rejected profile did not restore firmware control.");
             if (Get<TextBlock>("ControlStatus").Text.Contains("running") || editor.Find<TextBlock>("RunningStatus").Text.Contains("running"))
                 throw new Exception("Rejected profile was shown as running.");
+            await Send("POLL");
+            if (!Get<TextBlock>("NoticeText").Text.Contains("Profile needs setup") || Get<Button>("DismissNotice").Visibility != Visibility.Visible)
+                throw new Exception("A refresh cleared the profile warning.");
+            Click(Get<Button>("DismissNotice"));
+            await Send("POLL");
+            if (Get<Border>("Notice").Visibility != Visibility.Collapsed)
+                throw new Exception("Dismissed warning returned.");
             await app.RefreshModeAsync();
             if (state.Manual)
                 throw new Exception("A rejected profile resumed manual control.");
@@ -983,6 +1018,16 @@ namespace FanPilot
             if (app.ActiveProfile != PerformanceMode.Balanced || prefs.FollowGHelper != true)
                 throw new Exception("The profile selector did not resume following G-Helper.");
             await Send("CALIBRATE");
+            if (!state.Calibrating || toggle.IsEnabled || app.Tray.ContextMenu.Items[2].Enabled || !app.Tray.ContextMenu.Items[3].Enabled)
+                throw new Exception("Inconsistent calibration controls.");
+            app.Tray.ContextMenu.Items[2].PerformClick();
+            await app.ToggleAsync();
+            KeyboardInputDriver.TestKey(118, true);
+            KeyboardInputDriver.TestKey(118, false);
+            await Task.Delay(150);
+            await Send("POLL");
+            if (!state.Calibrating)
+                throw new Exception("Shortcut or tray toggle interrupted calibration.");
             source.Mode = PerformanceMode.Turbo;
             await app.RefreshModeAsync();
             await app.RefreshModeAsync();
@@ -1004,7 +1049,9 @@ namespace FanPilot
             {
                 var isolated = new Preferences();
                 int commands = 0;
-                using (var editor = new CurveEditorController(window, isolated, delegate { }, delegate
+                using (var editor = new CurveEditorController(window, isolated, delegate
+                {
+                }, delegate
                 {
                     commands++;
                     return Task.FromResult(true);

@@ -1,7 +1,7 @@
-﻿param([switch]$SkipBuild)
+﻿param([switch]$SkipBuild, [string]$AppDirectory = (Join-Path $PSScriptRoot 'bin\app'))
 $ErrorActionPreference = 'Stop'
-if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -Test }
-$executable = Join-Path $PSScriptRoot 'bin\app\ASUS FanPilot Dial.exe'
+if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $AppDirectory -Test }
+$executable = Join-Path ([IO.Path]::GetFullPath($AppDirectory)) 'ASUS FanPilot Dial.exe'
 $version = (Get-Item -LiteralPath $executable).VersionInfo.ProductVersion
 $folder = Join-Path $PSScriptRoot "dist\ASUS-FanPilot-Dial-v$version"
 New-Item -ItemType Directory -Path $folder -Force | Out-Null

@@ -93,34 +93,89 @@ namespace FanPilot
             EnsureProfiles();
         }
 
-        public static Preferences Load()
+        const int MaxBytes = 262144;
+        internal string RecoveryNotice { get; private set; }
+
+        bool preserveDamagedFile;
+        static Preferences Read(string path)
         {
-            try
+            using (var file = File.OpenRead(path))
             {
-                string path = FilePath;
-                if (!File.Exists(path) && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS")))
+                if (file.Length > MaxBytes)
+                    throw new InvalidDataException("Settings file is too large.");
+                var result = (Preferences)new DataContractJsonSerializer(typeof(Preferences)).ReadObject(file);
+                if (result == null)
+                    throw new InvalidDataException("Empty settings.");
+                // Validate stored profiles before migration can replace invalid ones.
+                if (result.Profiles != null)
+                    result.Profiles.Validate();
+                else if (result.Curves != null)
+                    result.Curves.Validate(5, false);
+                if (result.CurvePresets != null)
+                    foreach (var preset in result.CurvePresets)
+                    {
+                        if (preset == null)
+                            throw new InvalidDataException("Missing preset.");
+                        preset.Validate();
+                    }
+
+                var calibration = result.Calibration;
+                if (calibration != null)
                 {
-                    var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    // On first launch, inherit existing settings without writing back to them.
-                    path = AppPaths.DailyPreferences;
-                    if (!File.Exists(path))
-                        path = Path.Combine(local, "FanPilotStudio", "settings.json");
-                    if (!File.Exists(path))
-                        path = Path.Combine(local, "FanPilotExperimental", "settings.json");
+                    Array samples = calibration.MaximumOnly ? (Array)calibration.Maxima : calibration.Rpms;
+                    if (samples == null || samples.Length == 0)
+                        throw new InvalidDataException("Missing calibration.");
+                    calibration.Validate(samples.Length);
                 }
 
-                using (FileStream file = File.OpenRead(path))
-                {
-                    if (file.Length > 262144)
-                        return new Preferences();
-                    Preferences result = (Preferences)new DataContractJsonSerializer(typeof(Preferences)).ReadObject(file);
-                    result.Validate();
-                    return result;
-                }
+                result.Validate();
+                return result;
             }
-            catch
+        }
+
+        public static Preferences Load()
+        {
+            string path = FilePath;
+            if (!File.Exists(path) && !File.Exists(path + ".bak") && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FANPILOT_DIAL_TEST_SETTINGS")))
             {
+                var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                foreach (string candidate in new[]
+                {
+                    AppPaths.DailyPreferences,
+                    Path.Combine(local, "FanPilotStudio", "settings.json"),
+                    Path.Combine(local, "FanPilotExperimental", "settings.json")
+                }
+
+                )
+                    if (File.Exists(candidate) || File.Exists(candidate + ".bak"))
+                    {
+                        path = candidate;
+                        break;
+                    }
+            }
+
+            if (!File.Exists(path) && !File.Exists(path + ".bak"))
                 return new Preferences();
+            try
+            {
+                return Read(path);
+            }
+            catch (Exception)
+            {
+                Preferences result;
+                try
+                {
+                    result = Read(path + ".bak");
+                    result.RecoveryNotice = "Settings recovered from the last backup. Check your profiles before starting.";
+                }
+                catch (Exception)
+                {
+                    result = new Preferences();
+                    result.RecoveryNotice = "Settings could not be read. Using defaults. Check settings.json.damaged after saving.";
+                }
+
+                result.preserveDamagedFile = path == FilePath;
+                return result;
             }
         }
 
@@ -129,12 +184,24 @@ namespace FanPilot
             Validate();
             string path = FilePath, temp = path + ".tmp";
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-            using (FileStream file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
                 new DataContractJsonSerializer(typeof(Preferences)).WriteObject(file, this);
+                if (file.Length > MaxBytes)
+                    throw new InvalidDataException("Settings file is too large.");
+                file.Flush(true);
+            }
+
             if (File.Exists(path))
-                File.Replace(temp, path, null);
+                File.Replace(temp, path, path + (preserveDamagedFile ? ".damaged" : ".bak"));
             else
+            {
                 File.Move(temp, path);
+                if (!File.Exists(path + ".bak"))
+                    File.Copy(path, path + ".bak");
+            }
+
+            preserveDamagedFile = false;
         }
     }
 }

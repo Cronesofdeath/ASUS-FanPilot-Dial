@@ -30,7 +30,6 @@ namespace FanPilot
         internal string BalancedPreset;
         [DataMember(EmitDefaultValue = false)]
         internal string TurboPreset;
-
         internal string PresetName(PerformanceMode mode)
         {
             return mode == PerformanceMode.Silent ? SilentPreset : mode == PerformanceMode.Turbo ? TurboPreset : BalancedPreset;

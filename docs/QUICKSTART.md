@@ -1,4 +1,4 @@
-# ASUS FanPilot Dial v1.1.0
+# ASUS FanPilot Dial v1.2.0
 
 **Credit to Karmel0x.** FanPilot builds on AsusFanControl, which showed how to read fan speeds and set PWM duty through the ASUS diagnostic interface. [Original AsusFanControl project](https://github.com/Karmel0x/AsusFanControl)
 
@@ -9,6 +9,14 @@ Extract the full release ZIP before opening **ASUS FanPilot Dial.exe**. Exit any
 **Settings → General → Check for updates** opens the latest GitHub release in your browser.
 
 FanPilot uses its own settings and an exclusive hardware lock to keep two FanPilot workers from controlling the fans at the same time.
+
+## Saved settings and presets
+
+FanPilot keeps the previous settings in `settings.json.bak` beside `settings.json`. If the main file cannot be read, FanPilot tries the backup and shows a warning. The next save preserves the unreadable original as `settings.json.damaged`. Check profiles and calibration before starting fan control after recovery.
+
+Updating a preset leaves saved profiles and running curves unchanged. **Older copy** means the saved profile differs from the library. Select the updated preset and save the profile to use its new values. Use **Apply saved curve** to update a running curve.
+
+During calibration, the dashboard toggle, tray toggle and global shortcut are unavailable. Use the calibration controls or **Restore firmware control** in the tray to stop it.
 
 ## Use with G-Helper
 

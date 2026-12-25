@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -66,8 +66,7 @@ namespace FanPilot
                 DesktopTheme.Apply(preferences.ThemeIndex);
                 Save();
             };
-            var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
-                typeof(SettingsController).Assembly, typeof(AssemblyInformationalVersionAttribute));
+            var version = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(typeof(SettingsController).Assembly, typeof(AssemblyInformationalVersionAttribute));
             Find<TextBlock>("InstalledVersion").Text = "Version " + version.InformationalVersion;
             Find<System.Windows.Documents.Hyperlink>("UpdateLink").RequestNavigate += delegate (object sender, System.Windows.Navigation.RequestNavigateEventArgs args)
             {
@@ -92,6 +91,7 @@ namespace FanPilot
                 startup.ToolTip = demo ? "Windows startup settings are disabled in the demo." : "Manage Windows startup from your daily build.";
                 ToolTipService.SetShowOnDisabled(startup, true);
             }
+
             Find<CheckBox>("CloseToTray").IsChecked = preferences.CloseToTray;
             Find<CheckBox>("Animations").IsChecked = preferences.AnimateFans ?? true;
             Find<CheckBox>("ShortcutEnabled").IsChecked = preferences.HotkeyEnabled;
@@ -120,7 +120,10 @@ namespace FanPilot
             {
                 RecordShortcut();
             };
-            Find<TabControl>("SettingsTabs").SelectionChanged += delegate { RenderHardwareStatus(); };
+            Find<TabControl>("SettingsTabs").SelectionChanged += delegate
+            {
+                RenderHardwareStatus();
+            };
             Find<Button>("HardwareRetry").Click += delegate
             {
                 if (HardwareRetry != null)
@@ -345,8 +348,7 @@ namespace FanPilot
 
         void RenderHardwareStatus()
         {
-            if (hardwareSnapshot == null || Window == null || !Window.IsVisible ||
-                Window.WindowState == WindowState.Minimized || !Find<TabItem>("HardwareTab").IsSelected)
+            if (hardwareSnapshot == null || Window == null || !Window.IsVisible || Window.WindowState == WindowState.Minimized || !Find<TabItem>("HardwareTab").IsSelected)
                 return;
             Snapshot state = hardwareSnapshot;
             bool live = state.Connected && state.Valid && !hardwareStale;
@@ -362,8 +364,7 @@ namespace FanPilot
             bool retry = !hardwareStarting && state.Connected && (!fans || !gpu);
             Find<Button>("HardwareRetry").Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
             Find<Border>("HardwareHelpPanel").Visibility = !hardwareStarting && (!fans || !gpu) ? Visibility.Visible : Visibility.Collapsed;
-            Find<TextBlock>("HardwareHelp").Text = !state.Connected ? "See the dashboard for connection details." :
-                !fans ? "Waiting for readable fan and CPU data." : "Check the NVIDIA driver and wake the GPU, then retry.";
+            Find<TextBlock>("HardwareHelp").Text = !state.Connected ? "See the dashboard for connection details." : !fans ? "Waiting for readable fan and CPU data." : "Check the NVIDIA driver and wake the GPU, then retry.";
         }
 
         public void Show()

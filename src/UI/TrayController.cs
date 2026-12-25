@@ -7,6 +7,7 @@ namespace FanPilot
     internal sealed class TrayController : IDisposable
     {
         readonly Forms.NotifyIcon icon;
+        readonly Forms.ToolStripItem toggle;
         readonly Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
         readonly System.Drawing.Icon image;
         readonly System.Drawing.Font font = new System.Drawing.Font("Segoe UI", 9F);
@@ -39,7 +40,7 @@ namespace FanPilot
             {
                 Raise(Open);
             });
-            menu.Items.Add("Toggle fan control", null, delegate
+            toggle = menu.Items.Add("Toggle fan control", null, delegate
             {
                 Raise(Toggle);
             });
@@ -96,8 +97,9 @@ namespace FanPilot
                 action();
         }
 
-        public void Update(Snapshot state)
+        public void Update(Snapshot state, bool canToggle)
         {
+            toggle.Enabled = canToggle;
             var status = (Forms.ToolStripLabel)menu.Items[0];
             string owner = !state.Manual && !state.ReleaseConfirmed ? "Reset unconfirmed" : !state.Connected ? "Hardware unavailable" : state.Calibrating ? "Calibrating" : state.Mode == "Curve" ? "Curve running" : state.Manual ? "Fixed PWM" : "Firmware control";
             if (status.Text != owner)

@@ -54,14 +54,18 @@ namespace FanPilot
                     updated[index] = result;
             }
 
-            var modes = new[] { PerformanceMode.Silent, PerformanceMode.Balanced, PerformanceMode.Turbo };
+            var modes = new[]
+            {
+                PerformanceMode.Silent,
+                PerformanceMode.Balanced,
+                PerformanceMode.Turbo
+            };
             preferences.EnsureProfiles();
             var links = modes.Select(preferences.Profiles.PresetName).ToArray();
             if (action == PresetAction.Rename || action == PresetAction.Delete)
                 for (int i = 0; i < modes.Length; i++)
                     if (String.Equals(links[i], selected.Name, StringComparison.OrdinalIgnoreCase))
                         preferences.Profiles.SetPresetName(modes[i], action == PresetAction.Delete ? null : result.Name);
-
             preferences.CurvePresets = updated;
             preferences.PersonalPresetsImported = wasImported || personal.Length > 0;
             try

@@ -673,6 +673,7 @@ static partial class Tests
         });
         Run("corrupt settings fall back safely with no enabled-state persistence", delegate
         {
+            File.Delete(Preferences.FilePath + ".bak");
             File.WriteAllText(Preferences.FilePath, "broken");
             Preferences p = Preferences.Load();
             Check(p.Percent == 90, "Bad default");
@@ -1041,6 +1042,7 @@ static partial class Tests
         RunCurveTests();
         RunCalibrationTimingTests();
         RunModeProfileTests();
+        RunMaintenanceTests();
         Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed. Simulated hardware only.");
         Directory.CreateDirectory(output);
         File.WriteAllText(Path.Combine(output, "unit-summary.txt"), passed + " passed, " + failed + " failed. No native ASUS library loaded.");

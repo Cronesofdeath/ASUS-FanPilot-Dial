@@ -1,10 +1,16 @@
 # ASUS FanPilot Dial
 
-FanPilot Dial is a Windows fan controller for compatible ASUS laptops. It lets you keep G-Helper in **Balanced** while running a different cooling curve. The dashboard shows each fan’s measured RPM and the available CPU and GPU temperatures.
+Control cooling independently of your ASUS laptop’s performance mode. Keep G-Helper in **Balanced** and run a **Turbo** cooling curve, or set a fixed PWM duty. FanPilot Dial shows each fan’s measured RPM alongside available CPU and GPU temperatures.
+
+[Download v1.2.0 for Windows x64](https://github.com/Cronesofdeath/ASUS-FanPilot-Dial/releases/download/v1.2.0/ASUS-FanPilot-Dial-v1.2.0.zip) · [Setup requirements](#what-you-need-for-live-control) · [Changelog](CHANGELOG.md)
 
 ![FanPilot dashboard showing G-Helper Balanced and a Turbo cooling curve running](docs/images/dashboard.png)
 
 *Screenshots use simulated fans.*
+
+## What’s new in v1.2.0
+
+**Follow G-Helper** now works when G-Helper runs as administrator. FanPilot keeps a settings backup, flags older copies of updated presets, and keeps warnings visible between sensor readings. During calibration, the tray toggle and keyboard shortcut are disabled. **Restore firmware control** stays available.
 
 ## Download
 
@@ -67,7 +73,7 @@ From the repository root in PowerShell on Windows:
 .\package.ps1 -SkipBuild
 ```
 
-The EXE goes to `bin/app` and the release ZIP to `dist`. The desktop suite requires an interactive Windows session. The v1.1.0 ZIP was regression-tested with 140 unit tests, 12 helper integration tests, and the simulated desktop suite using the EXE extracted from the ZIP. Native hardware compatibility still needs testing on each supported laptop configuration. See the [testing guide](docs/TESTING.md), [architecture](docs/ARCHITECTURE.md), and [contribution guide](CONTRIBUTING.md).
+The EXE goes to `bin/app` and the release ZIP to `dist`. The desktop suite requires an interactive Windows session. The v1.2.0 ZIP was regression-tested with 146 unit tests, 12 helper integration tests, and the simulated desktop suite using the EXE extracted from the ZIP. Native hardware compatibility still needs testing on each supported laptop configuration. See the [testing guide](docs/TESTING.md), [architecture](docs/ARCHITECTURE.md), and [contribution guide](CONTRIBUTING.md).
 
 ## License and credit
 

@@ -59,7 +59,7 @@ namespace FanPilot
         {
             try
             {
-                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FanPilot.bridge.log"), DateTime.UtcNow.ToString("O") + " " + ex.Message + Environment.NewLine);
+                AppPaths.AppendLog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FanPilot.bridge.log"), DateTime.UtcNow.ToString("O") + " " + ex.Message);
             }
             catch
             {

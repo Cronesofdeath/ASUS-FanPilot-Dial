@@ -27,7 +27,17 @@ namespace FanPilot
         PerformanceMode? runningProfile;
         string runningCurve;
         bool pendingCurve;
-        bool refreshingMode;
+        bool refreshingMode, calibrationPending;
+        string notice;
+        bool modeNotice;
+        bool CanToggle
+        {
+            get
+            {
+                return session.Connected && CurrentSnapshot.Connected && CurrentSnapshot.Valid && !session.Stale && (CurrentSnapshot.Manual || CurrentSnapshot.ReleaseConfirmed) && !CurrentSnapshot.Calibrating && !calibrationPending && !changingManual && !starting && !exiting;
+            }
+        }
+
         bool Following
         {
             get
@@ -146,6 +156,7 @@ namespace FanPilot
             // The live builds share the reset marker so switching builds cannot bypass recovery.
             session = new FanSession(demo, demo ? Preferences.FilePath : AppPaths.DailyPreferences);
             preferences = Preferences.Load();
+            notice = preferences.RecoveryNotice;
             preferences.EnsureProfiles();
             activeProfile = preferences.ManualProfile.Value;
             modeSource = source ?? (simulation ? (IModeSource)new DemoModeSource() : new GHelperModeSource());
@@ -317,6 +328,12 @@ namespace FanPilot
             {
                 Adjust(1);
                 await ConfigureAsync();
+            };
+            Find<Button>("DismissNotice").Click += delegate
+            {
+                notice = null;
+                modeNotice = false;
+                RenderNotice();
             };
             Find<Button>("Retry").Click += async delegate
             {
@@ -552,7 +569,6 @@ namespace FanPilot
             catch (Exception exception)
             {
                 session.ReportFailure(exception);
-                ShowError(exception.Message);
             }
             finally
             {
@@ -581,7 +597,11 @@ namespace FanPilot
                         Id = "demo-rpm-scale",
                         CreatedUtc = DateTime.UtcNow,
                         MaximumOnly = true,
-                        Maxima = new[] { 5200, 5000 }
+                        Maxima = new[]
+                        {
+                            5200,
+                            5000
+                        }
                     };
                 }
 
@@ -599,17 +619,38 @@ namespace FanPilot
 
         internal async Task SendAsync(string command)
         {
-            if (await session.SendAsync(command))
+            bool calibrate = command == "CALIBRATE";
+            if (calibrate)
             {
-                if (!session.Connected)
-                    poll.Stop();
+                if (calibrationPending || changingManual || exiting)
+                    return;
+                calibrationPending = true;
                 Render();
+            }
+
+            try
+            {
+                if (await session.SendAsync(command))
+                {
+                    if (!session.Connected)
+                        poll.Stop();
+                    if (!calibrate)
+                        Render();
+                }
+            }
+            finally
+            {
+                if (calibrate)
+                {
+                    calibrationPending = false;
+                    Render();
+                }
             }
         }
 
         internal async Task ChangeManualAsync(bool enabled)
         {
-            if (changingManual || exiting || !session.Connected)
+            if (changingManual || exiting || !session.Connected || (enabled && !CanToggle))
                 return;
             changingManual = true;
             requestedManual = enabled;
@@ -658,7 +699,10 @@ namespace FanPilot
 
         bool CurveRunning
         {
-            get { return CurrentSnapshot.Connected && CurrentSnapshot.Manual && CurrentSnapshot.Mode == "Curve"; }
+            get
+            {
+                return CurrentSnapshot.Connected && CurrentSnapshot.Manual && CurrentSnapshot.Mode == "Curve";
+            }
         }
 
         void ConfirmRunningCurve(PerformanceMode mode, string encoded)
@@ -673,8 +717,7 @@ namespace FanPilot
 
         void UpdateSavedCurve()
         {
-            pendingCurve = CurveRunning && runningProfile.HasValue &&
-                CurveCodec.Encode(preferences.Profiles.Get(runningProfile.Value)) != runningCurve;
+            pendingCurve = CurveRunning && runningProfile.HasValue && CurveCodec.Encode(preferences.Profiles.Get(runningProfile.Value)) != runningCurve;
             Render();
         }
 
@@ -742,12 +785,20 @@ namespace FanPilot
                 bool curveOrCalibration = CurrentSnapshot.Mode == "Curve" || CurrentSnapshot.Calibrating;
                 if (!modeTracker.Observe(read, Following && read != activeProfile && curveOrCalibration))
                     return;
+                if (modeNotice && read.HasValue)
+                {
+                    notice = null;
+                    modeNotice = false;
+                    RenderNotice();
+                }
+
                 if (Following && read.HasValue)
                     await SwitchProfileAsync(read.Value);
                 else if (Following && curveOrCalibration)
                 {
                     await ChangeManualAsync(false);
-                    ShowError(CurrentSnapshot.ReleaseConfirmed ? "G-Helper mode unavailable. Fan control returned to firmware." : "G-Helper mode unavailable. Firmware reset unconfirmed.");
+                    if (CurrentSnapshot.ReleaseConfirmed)
+                        ShowModeError("G-Helper mode unavailable. Fan control returned to firmware.");
                 }
             }
             catch (Exception exception)
@@ -765,7 +816,7 @@ namespace FanPilot
             {
                 if (Following && (CurrentSnapshot.Mode == "Curve" || CurrentSnapshot.Calibrating))
                     await ChangeManualAsync(false);
-                ShowError(failure);
+                ShowModeError(failure);
             }
         }
 
@@ -785,7 +836,7 @@ namespace FanPilot
                 Render();
         }
 
-        async Task ToggleAsync()
+        internal async Task ToggleAsync()
         {
             if (changingManual || exiting)
                 return;
@@ -797,7 +848,8 @@ namespace FanPilot
                 return;
             }
 
-            await ChangeManualAsync(!CurrentSnapshot.Manual && CurrentSnapshot.ReleaseConfirmed);
+            if (CanToggle)
+                await ChangeManualAsync(!CurrentSnapshot.Manual);
         }
 
         void Render()
@@ -814,7 +866,7 @@ namespace FanPilot
             {
                 if (curves != null && curves.Window.IsVisible)
                     RefreshCurveEditor();
-                tray.Update(CurrentSnapshot);
+                tray.Update(CurrentSnapshot, CanToggle || deferredStartup);
                 return;
             }
 
@@ -833,15 +885,14 @@ namespace FanPilot
             apply.Visibility = pendingCurve && CurveRunning ? Visibility.Visible : Visibility.Collapsed;
             apply.IsEnabled = !changingManual && !session.Stale && !exiting;
             bool live = CurrentSnapshot.Connected && CurrentSnapshot.Valid && session.Connected && !session.Stale;
-            string dot = !CurrentSnapshot.ReleaseConfirmed && !CurrentSnapshot.Manual || session.Stale
-                ? "WarningText" : live && CurrentSnapshot.Manual ? "StatusRunning" : "MutedText";
+            string dot = !CurrentSnapshot.ReleaseConfirmed && !CurrentSnapshot.Manual || session.Stale ? "WarningText" : live && CurrentSnapshot.Manual ? "StatusRunning" : "MutedText";
             var statusDot = Find<System.Windows.Shapes.Ellipse>("StatusDot");
             var brush = DesktopTheme.Brush(dot);
             if (statusDot.Fill != brush)
                 statusDot.Fill = brush;
             Find<TextBlock>("Cpu").Text = live ? "CPU  " + CurrentSnapshot.Temperature + " °C" : "CPU  — °C";
             Find<TextBlock>("ControlStatus").Text = ControlStatus(live);
-            toggle.IsEnabled = live && (CurrentSnapshot.Manual || CurrentSnapshot.ReleaseConfirmed) && !CurrentSnapshot.Calibrating && !changingManual && !starting && !exiting;
+            toggle.IsEnabled = CanToggle;
             Find<ComboBox>("ControlMode").IsEnabled = !CurrentSnapshot.Calibrating && !changingManual;
             slider.IsEnabled = target.IsEnabled = Find<Button>("Plus").IsEnabled = Find<Button>("Minus").IsEnabled = !CurveSelected && !CurveRunning && !CurrentSnapshot.Calibrating;
             if (CurveSelected)
@@ -867,16 +918,8 @@ namespace FanPilot
             else
                 foreach (FanTile tile in tiles)
                     tile.Offline();
-            bool unconfirmed = !CurrentSnapshot.Manual && !CurrentSnapshot.ReleaseConfirmed;
-            Find<Button>("Retry").Content = unconfirmed ? "Retry reset" : "Retry";
-            Find<Button>("ExitUnconfirmed").Visibility = unconfirmed ? Visibility.Visible : Visibility.Collapsed;
-            if (unconfirmed)
-                ShowError("Firmware reset unconfirmed. " + CurrentSnapshot.Error);
-            else if (!String.IsNullOrEmpty(CurrentSnapshot.Error))
-                ShowError(CurrentSnapshot.Error);
-            else if (live)
-                Find<Border>("Notice").Visibility = Visibility.Collapsed;
-            tray.Update(CurrentSnapshot);
+            RenderNotice();
+            tray.Update(CurrentSnapshot, CanToggle || deferredStartup);
         }
 
         string ControlStatus(bool live)
@@ -909,10 +952,31 @@ namespace FanPilot
             curves.Update(CurrentSnapshot, session.Stale);
         }
 
+        void ShowModeError(string error)
+        {
+            ShowError(error);
+            modeNotice = true;
+        }
+
         void ShowError(string error)
         {
-            Find<TextBlock>("NoticeText").Text = error;
-            Find<Border>("Notice").Visibility = Visibility.Visible;
+            modeNotice = false;
+            notice = error;
+            RenderNotice();
+        }
+
+        void RenderNotice()
+        {
+            bool unconfirmed = !CurrentSnapshot.Manual && !CurrentSnapshot.ReleaseConfirmed;
+            string hardware = unconfirmed ? "Firmware reset unconfirmed. " + CurrentSnapshot.Error : CurrentSnapshot.Error;
+            bool urgent = !String.IsNullOrEmpty(hardware);
+            string message = urgent ? hardware : notice;
+            Find<Button>("Retry").Content = unconfirmed ? "Retry reset" : "Retry";
+            Find<Button>("Retry").Visibility = urgent ? Visibility.Visible : Visibility.Collapsed;
+            Find<Button>("DismissNotice").Visibility = urgent ? Visibility.Collapsed : Visibility.Visible;
+            Find<Button>("ExitUnconfirmed").Visibility = unconfirmed ? Visibility.Visible : Visibility.Collapsed;
+            Find<TextBlock>("NoticeText").Text = message ?? "";
+            Find<Border>("Notice").Visibility = String.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void BuildTiles(int count)
@@ -985,10 +1049,13 @@ namespace FanPilot
                 if (session.Connected)
                     poll.Start();
                 Show();
-                ShowError("Firmware reset unconfirmed. Retry reset before exiting.");
+                RenderNotice();
                 return;
             }
 
+            var disposable = modeSource as IDisposable;
+            if (disposable != null)
+                disposable.Dispose();
             settings.Dispose();
             if (curves != null)
                 curves.Dispose();
